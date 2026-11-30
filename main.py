@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 ᴘ.ʏ ʙᴏᴍʙᴇʀ — BOT
-متن‌ها، کیبوردها، روتر، اجرا.
+متن‌ها، کیبوردها، انیمیشن، روتر، اجرا.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,15 +25,13 @@ from core import (
     BRAND,
     CALL_APIS,
     COOLDOWN,
-    DEFAULT_THREADS,
     DURATION_PRESETS,
     Engine,
     FORCE_CHANNELS,
-    MAX_ATTACKS_PER_OWNER,
-    MAX_ATTACKS_PER_USER,
+    LEVELS,
     MAX_DURATION,
-    MAX_THREADS,
     MIN_DURATION,
+    MODES,
     OWNER_IDS,
     SMS_APIS,
     is_valid_phone,
@@ -57,7 +56,12 @@ STATE_LOCK = threading.Lock()
 
 JOIN_TTL = 30
 STATE_TTL = 900
-EDIT_INTERVAL = 1.3
+FRAME_INTERVAL = 0.8
+TYPE_DURATION = 4.0
+
+TYPING = ["P", "P.", "P.Y", "P.Y ", "P.Y B", "P.Y Bo", "P.Y Bom", "P.Y Bomb", "P.Y Bombe", "P.Y Bomber"]
+DOTS = ["...", "..", "."]
+LOCK = "ᴄᴀʟʟ"
 
 
 # ═════════════════════════════ UI ═════════════════════════════
@@ -67,6 +71,7 @@ BACK = "«"
 CHECK = "✓"
 CROSS = "✕"
 DOT = "•"
+LOCKED = "🔒"
 
 
 def btn(text: str, data: str, style: str | None = None) -> dict:
@@ -91,23 +96,41 @@ def back(data: str = "home", label: str = f"{BACK} بازگشت") -> list[dict]:
     return [btn(label, data, "danger")]
 
 
-def bar(elapsed: float, total: float, width: int = 12) -> str:
+def bar(elapsed: float, total: float, width: int = 10) -> str:
     ratio = min(1.0, elapsed / max(total, 1))
     filled = int(ratio * width)
-    return f"{'▰' * filled}{'▱' * (width - filled)} {ratio * 100:.0f}%"
+    return f"{'▰' * filled}{'▱' * (width - filled)}"
 
 
 def encode(keyboard: dict | None) -> str | None:
     return json.dumps(keyboard, ensure_ascii=False) if keyboard else None
 
 
+def plan_of(uid: int) -> str:
+    return "owner" if uid in OWNER_IDS else store.plan_of(uid)
+
+
+def is_premium(uid: int) -> bool:
+    return plan_of(uid) in ("premium", "owner")
+
+
 def welcome(name: str, uid: int) -> str:
+    plan = plan_of(uid)
+    if plan == "owner":
+        status = "مالک"
+    elif plan == "premium":
+        status = "ویژه — نامحدود"
+    else:
+        left = store.quota_left(uid)
+        status = f"رایگان — سهمیه امروز: {left}"
+
     return (
         f"<b>{BRAND}</b>\n{SEP}\n"
         "موتور ارسال انبوه پیامک و تماس برای شماره‌های ایران.\n\n"
         f"{DOT} کاربر: {name}\n{DOT} شناسه: <code>{uid}</code>\n"
-        f"{DOT} سرویس پیامکی فعال: <code>{len(SMS_APIS):,}</code>\n"
-        f"{DOT} سرویس تماسی فعال: <code>{len(CALL_APIS):,}</code>\n"
+        f"{DOT} وضعیت: {status}\n"
+        f"{DOT} سرویس پیامکی: <code>{len(SMS_APIS):,}</code>\n"
+        f"{DOT} سرویس تماسی: <code>{len(CALL_APIS):,}</code>\n"
         f"{SEP}\n"
         "ارزیابی هر پاسخ در سه حالت موفق، محدودشده و ناموفق انجام می‌شود.\n"
         f"برای آغاز، «شروع حمله» را بزنید {ARROW}"
@@ -131,28 +154,50 @@ def force_join_kb(missing: list[str]) -> dict:
 
 def main_menu(is_owner: bool) -> dict:
     rows = [
-        [btn(f"{ARROW} شروع حمله", "attack", "danger")],
+        [btn(f"{ARROW} شروع حمله", "attack", "success")],
         [btn("آمار زنده", "live", "primary"), btn("کارنامه من", "me", "success")],
         [btn("غیرفعال‌سازی شماره", "blacklist_user", "danger")],
-        [btn("راهنما", "help", "primary"), btn("پشتیبانی", "support", "primary")],
+        [btn("اشتراک", "plan", "primary"), btn("راهنما", "help", "primary")],
+        [btn("پشتیبانی", "support", "primary")],
     ]
     if is_owner:
         rows.append([btn("پنل مدیریت", "admin", "danger")])
     return kb(*rows)
 
 
-def mode_menu() -> dict:
+def level_menu(premium: bool) -> dict:
+    def label(key: str) -> str:
+        cfg = LEVELS[key]
+        if cfg["rate"]:
+            speed = f"۱ در هر {int(1 / cfg['rate'])} ثانیه" if cfg["rate"] < 1 else f"{int(cfg['rate'] * 2)} در هر ۲ ثانیه"
+        else:
+            speed = "بی‌نهایت"
+        if not premium and key != "weak":
+            return f"{LOCKED} {cfg['label']} — {speed}"
+        return f"{ARROW} {cfg['label']} — {speed}"
+
     return kb(
-        [btn(f"{ARROW} ارسال پیامک", "mode:SMS", "primary")],
-        [btn(f"{ARROW} ارسال تماس", "mode:CALL", "primary")],
-        [btn(f"{ARROW} حالت هسته‌ای — پیامک و تماس", "mode:NUCLEAR", "danger")],
+        [btn(label("weak"), "level:weak", "primary")],
+        [btn(label("normal"), "level:normal", "primary")],
+        [btn(label("special"), "level:special", "danger")],
         back(),
     )
 
 
-def ask_target(mode: str) -> str:
+def mode_menu(premium: bool) -> dict:
+    rows = []
+    for key, label in MODES.items():
+        if not premium and key != "SMS":
+            rows.append([btn(f"{LOCKED} {label}", f"mode:{key}", "primary")])
+        else:
+            rows.append([btn(f"{ARROW} {label}", f"mode:{key}", "primary")])
+    rows.append(back("attack", f"{BACK} تغییر سطح"))
+    return kb(*rows)
+
+
+def ask_target(level: str, mode: str) -> str:
     return (
-        f"<b>حالت: {mode}</b>\n{SEP}\n"
+        f"<b>سطح: {LEVELS[level]['label']} │ نوع: {MODES[mode]}</b>\n{SEP}\n"
         "شماره هدف را ارسال کنید.\n\n"
         f"{DOT} <code>09123456789</code>\n{DOT} <code>9123456789</code>\n{DOT} <code>+989123456789</code>"
     )
@@ -166,49 +211,60 @@ def ask_duration(target: str) -> str:
     )
 
 
-def duration_kb(target: str, mode: str) -> dict:
-    chips = [btn(f"{s} ثانیه", f"dur:{mode}:{target}:{s}", "primary") for s in DURATION_PRESETS]
+def duration_kb(target: str, level: str, mode: str) -> dict:
+    chips = [btn(f"{s} ثانیه", f"dur:{level}:{mode}:{target}:{s}", "primary") for s in DURATION_PRESETS]
     rows = [chips[i:i + 3] for i in range(0, len(chips), 3)]
     rows.append(back("attack", f"{BACK} تغییر حالت"))
     return kb(*rows)
 
 
-def confirm(target: str, mode: str, duration: int) -> str:
+def confirm(target: str, level: str, mode: str, duration: int) -> str:
     return (
         f"<b>بازبینی نهایی</b>\n{SEP}\n"
-        f"{DOT} هدف: <code>{target}</code>\n{DOT} حالت: <b>{mode}</b>\n"
-        f"{DOT} مدت: <b>{duration}</b> ثانیه\n{SEP}\n"
+        f"{DOT} هدف: <code>{target}</code>\n{DOT} سطح: <b>{LEVELS[level]['label']}</b>\n"
+        f"{DOT} نوع: <b>{MODES[mode]}</b>\n{DOT} مدت: <b>{duration}</b> ثانیه\n{SEP}\n"
         f"در صورت تایید، عملیات آغاز می‌شود {ARROW}"
     )
 
 
-def confirm_kb(target: str, mode: str, duration: int) -> dict:
+def confirm_kb(target: str, level: str, mode: str, duration: int) -> dict:
     return kb(
-        [btn(f"{CHECK} تایید و شروع", f"go:{mode}:{target}:{duration}", "danger")],
-        [btn("ویرایش مدت", f"redo:{mode}:{target}", "primary")],
+        [btn(f"{CHECK} تایید و شروع", f"go:{level}:{mode}:{target}:{duration}", "success")],
+        [btn("ویرایش مدت", f"redo:{level}:{mode}:{target}", "primary")],
         back(),
     )
 
 
-def progress(data: dict, duration: int) -> str:
+def frame(engine: Engine, duration: int, elapsed: float, tick: int) -> str:
+    if elapsed < TYPE_DURATION:
+        idx = min(len(TYPING) - 1, int(elapsed / (TYPE_DURATION / len(TYPING))))
+        head = f"<b>{TYPING[idx]}</b>"
+        return head
+
+    names = list(engine.last_names)
+    name = random.choice(names) if names else "سرویس"
+    head = f"درحال حمله{DOTS[tick % 3]} [{name}]"
+
+    snap = engine.snapshot(elapsed)
     return (
-        f"<b>عملیات در جریان است</b>\n{SEP}\n"
-        f"{DOT} هدف: <code>{data['target']}</code>\n{DOT} حالت: <b>{data['mode']}</b>\n"
-        f"{DOT} زمان: <b>{data['elapsed']:.0f}</b> / <b>{duration}</b> ثانیه\n"
-        f"{bar(data['elapsed'], duration)}\n{SEP}\n"
-        f"{CHECK} موفق: <code>{data['sent']:,}</code>\n"
-        f"محدودشده: <code>{data['limited']:,}</code>\n"
-        f"{CROSS} ناموفق: <code>{data['failed']:,}</code>\n"
-        f"کل تلاش: <code>{data['attempts']:,}</code>\n"
-        f"دقت: <code>{data['accuracy']:.0f}%</code>\n"
-        f"سرعت: <code>{data['rps']:.1f}</code> بر ثانیه"
+        f"{head}\n{SEP}\n"
+        f"{DOT} هدف: <code>{snap['target']}</code>\n"
+        f"{DOT} زمان: <b>{elapsed:.0f}</b> / <b>{duration}</b> ثانیه\n"
+        f"{bar(elapsed, duration)}\n{SEP}\n"
+        f"{CHECK} موفق: <code>{snap['sent']:,}</code>\n"
+        f"محدودشده: <code>{snap['limited']:,}</code>\n"
+        f"{CROSS} ناموفق: <code>{snap['failed']:,}</code>\n"
+        f"دقت: <code>{snap['accuracy']:.0f}%</code>\n"
+        f"سرعت: <code>{snap['rps']:.1f}</code> بر ثانیه"
     )
 
 
 def report(data: dict, duration: int, reason: str) -> str:
     return (
         f"<b>{reason}</b>\n{SEP}\n"
-        f"{DOT} هدف: <code>{data['target']}</code>\n{DOT} حالت: <b>{data['mode']}</b>\n"
+        f"{DOT} هدف: <code>{data['target']}</code>\n"
+        f"{DOT} سطح: <b>{LEVELS[data['level']]['label']}</b>\n"
+        f"{DOT} نوع: <b>{MODES[data['mode']]}</b>\n"
         f"{DOT} مدت: <b>{duration}</b> ثانیه\n{SEP}\n"
         f"{CHECK} موفق: <code>{data['sent']:,}</code>\n"
         f"محدودشده: <code>{data['limited']:,}</code>\n"
@@ -227,6 +283,29 @@ def blocked(target: str) -> str:
     )
 
 
+def plan_text(uid: int) -> str:
+    plan = plan_of(uid)
+    if plan == "owner":
+        return "<b>اشتراک</b>\n" + SEP + "\nوضعیت: مالک — دسترسی کامل و نامحدود."
+    if plan == "premium":
+        user = store.get_user(uid) or {}
+        until = user.get("plan_until") or 0
+        tail = "همیشگی" if until == 0 else time.strftime("%Y-%m-%d", time.localtime(until))
+        return "<b>اشتراک</b>\n" + SEP + f"\nوضعیت: ویژه\nاعتبار تا: <code>{tail}</code>\nسهمیه روزانه: نامحدود"
+    left = store.quota_left(uid)
+    return (
+        "<b>اشتراک</b>\n" + SEP +
+        f"\nوضعیت: رایگان\nسهمیه امروز: <code>{left}</code>\n\n"
+        "<b>در نسخه رایگان</b>\n"
+        f"{DOT} فقط سطح ضعیف\n{DOT} فقط ارسال پیامک\n"
+        f"{DOT} یک عملیات در روز\n\n"
+        "<b>در نسخه ویژه</b>\n"
+        f"{DOT} هر سه سطح، شامل ویژه\n{DOT} هر سه نوع ارسال\n"
+        f"{DOT} سهمیه نامحدود\n{DOT} چند عملیات هم‌زمان\n\n"
+        "برای فعال‌سازی به پشتیبانی پیام دهید."
+    )
+
+
 def my_stats(user: dict, history: list[dict]) -> str:
     lines = [
         "<b>کارنامه من</b>", SEP,
@@ -238,7 +317,7 @@ def my_stats(user: dict, history: list[dict]) -> str:
     if history:
         for item in history:
             lines.append(
-                f"{DOT} <code>{item['target']}</code> │ {item['mode']} │ "
+                f"{DOT} <code>{item['target']}</code> │ {item.get('level', '—')} │ "
                 f"{item.get('sent', 0):,} موفق / {item.get('failed', 0):,} ناموفق"
             )
     else:
@@ -246,16 +325,17 @@ def my_stats(user: dict, history: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def live_stats(totals: dict, api_count: int, stamp: str) -> str:
+def live_stats(totals: dict, stamp: str) -> str:
     return (
         f"<b>آمار زنده</b>\n{SEP}\n"
         f"{DOT} کاربران: <code>{totals['users']:,}</code>\n"
+        f"{DOT} کاربران ویژه: <code>{totals['premium']:,}</code>\n"
         f"{DOT} حملات: <code>{totals['attacks']:,}</code>\n"
         f"{DOT} پیامک موفق: <code>{totals['sent']:,}</code>\n"
         f"{DOT} ناموفق: <code>{totals['failed']:,}</code>\n"
         f"{DOT} تماس: <code>{totals['calls']:,}</code>\n"
         f"{DOT} فهرست غیرفعال: <code>{totals['blacklist']:,}</code>\n"
-        f"{DOT} سرویس‌ها: <code>{api_count:,}</code>\n{SEP}\n"
+        f"{DOT} سرویس‌ها: <code>{len(ALL_APIS):,}</code>\n{SEP}\n"
         f"به‌روزرسانی: {stamp}"
     )
 
@@ -264,17 +344,16 @@ def help_text() -> str:
     channels = "، ".join(f"@{c}" for c in FORCE_CHANNELS) or "—"
     return (
         f"<b>راهنمای استفاده</b>\n{SEP}\n"
-        "۱. «شروع حمله» را بزنید\n۲. حالت ارسال را انتخاب کنید\n"
-        "۳. شماره هدف را بفرستید\n۴. مدت زمان را مشخص کنید\n۵. عملیات را تایید کنید\n\n"
-        "<b>غیرفعال‌سازی شماره</b>\n"
-        "از منوی اصلی «غیرفعال‌سازی شماره» را بزنید و شماره را ثبت کنید. "
-        "از آن پس هیچ ارسال پیامکی روی آن انجام نمی‌شود.\n\n"
-        f"<b>حالت‌ها</b>\n{DOT} پیامک: فقط سرویس‌های پیامکی\n"
-        f"{DOT} تماس: فقط سرویس‌های تماسی\n{DOT} هسته‌ای: هر دو دسته هم‌زمان\n\n"
+        "۱. «شروع حمله» را بزنید\n۲. سطح را انتخاب کنید\n"
+        "۳. نوع ارسال را انتخاب کنید\n۴. شماره هدف را بفرستید\n"
+        "۵. مدت زمان را مشخص کنید\n۶. عملیات را تایید کنید\n\n"
+        f"<b>سطح‌ها</b>\n{DOT} ضعیف: یک درخواست در هر ۵ ثانیه\n"
+        f"{DOT} معمولی: ده درخواست در هر ۲ ثانیه\n{DOT} ویژه: بدون محدودیت\n\n"
+        f"<b>نوع‌ها</b>\n{DOT} {MODES['SMS']}\n{DOT} {MODES['CALL']}\n{DOT} {MODES['NUCLEAR']}\n\n"
         f"<b>سه حالت نتیجه</b>\n{DOT} موفق: پاسخ پذیرفته‌شده\n"
         f"{DOT} محدودشده: سرویس نرخ ارسال را محدود کرده\n"
         f"{DOT} ناموفق: رد شده یا خطای شبکه\n\n"
-        f"<b>دستورها</b>\n{DOT} /start — منوی اصلی\n{DOT} /cancel — توقف عملیات فعال\n"
+        f"<b>دستورها</b>\n{DOT} /start — منوی اصلی\n{DOT} /cancel — توقف عملیات\n"
         f"{DOT} /stats — آمار کلی\n\nکانال‌ها: {channels}"
     )
 
@@ -287,7 +366,8 @@ def support_text(owner_links: str) -> str:
 def admin_menu() -> dict:
     return kb(
         [btn("پیام همگانی", "a:broadcast", "primary"), btn("پیام به کاربر", "a:dm", "primary")],
-        [btn("مسدودسازی کاربر", "a:block", "danger"), btn("رفع مسدودی", "a:unblock", "success")],
+        [btn("دادن اشتراک", "a:grant", "success"), btn("گرفتن اشتراک", "a:revoke", "danger")],
+        [btn("مسدودسازی", "a:block", "danger"), btn("رفع مسدودی", "a:unblock", "success")],
         [btn("آمار تفصیلی", "a:stats", "primary"), btn("پایش زنده", "a:monitor", "danger")],
         [btn("فهرست کاربران", "a:users:0", "primary"), btn("جستجوی کاربر", "a:find", "primary")],
         [btn("فهرست غیرفعال", "a:bl", "danger"), btn("سلامت سرویس‌ها", "a:health", "primary")],
@@ -341,10 +421,7 @@ def edit(chat_id: int, message_id: int, text: str, keyboard: dict | None = None)
     markup = encode(keyboard)
     if markup:
         payload["reply_markup"] = markup
-    result = _call("editMessageText", **payload)
-    if not result.get("ok") and result.get("error_code") == 429:
-        time.sleep(min(result.get("parameters", {}).get("retry_after", 2), 5))
-    return result
+    return _call("editMessageText", **payload)
 
 
 def answer(cb_id: str, text: str = "", alert: bool = False) -> dict:
@@ -420,7 +497,9 @@ def user_attacks(uid: int) -> int:
 
 
 def max_attacks(uid: int) -> int:
-    return MAX_ATTACKS_PER_OWNER if is_owner(uid) else MAX_ATTACKS_PER_USER
+    if is_owner(uid):
+        return 3
+    return 2 if store.plan_of(uid) == "premium" else 1
 
 
 def home_screen(chat_id: int, message_id: int, uid: int) -> None:
@@ -455,7 +534,7 @@ def cmd_id(message: types.Message) -> None:
 def cmd_stats(message: types.Message) -> None:
     if not gate(message.chat.id, message.from_user.id):
         return
-    send(message.chat.id, live_stats(store.totals(), len(ALL_APIS), time.strftime("%H:%M:%S")))
+    send(message.chat.id, live_stats(store.totals(), time.strftime("%H:%M:%S")))
 
 
 @bot.message_handler(commands=["cancel"])
@@ -516,19 +595,36 @@ def dispatch(chat_id: int, message_id: int, uid: int, data: str) -> None:
         else:
             edit(chat_id, message_id, f"{CHECK} عضویت تایید شد. /start را بزنید.")
     elif data == "attack":
-        edit(chat_id, message_id, "<b>حالت ارسال را انتخاب کنید</b>", mode_menu())
+        set_state(uid, step="level")
+        edit(chat_id, message_id, "<b>سطح ارسال را انتخاب کنید</b>", level_menu(is_premium(uid)))
+    elif data.startswith("level:"):
+        level = data.split(":", 1)[1]
+        if level not in LEVELS:
+            return
+        if not is_premium(uid) and level != "weak":
+            answer(callback_id_dummy := "", "این سطح ویژه است.", alert=True)
+        set_state(uid, step="mode", level=level)
+        edit(chat_id, message_id, "<b>نوع ارسال را انتخاب کنید</b>", mode_menu(is_premium(uid)))
     elif data.startswith("mode:"):
         mode = data.split(":", 1)[1]
-        set_state(uid, step="target", mode=mode)
-        edit(chat_id, message_id, ask_target(mode), kb(back("attack", f"{BACK} تغییر حالت")))
+        state = peek_state(uid) or {}
+        level = state.get("level", "weak")
+        if not is_premium(uid) and mode != "SMS":
+            set_state(uid, step="target", level=level, mode=mode)
+            edit(chat_id, message_id,
+                 f"<b>نوع {MODES.get(mode, mode)} ویژه است</b>\n\n"
+                 "با این حال انتخاب شد. برای استفاده از آن به اشتراک ویژه نیاز دارید.",
+                 kb(back("attack", f"{BACK} بازگشت")))
+            return
+        set_state(uid, step="target", level=level, mode=mode)
+        edit(chat_id, message_id, ask_target(level, mode), kb(back("attack", f"{BACK} تغییر حالت")))
     elif data == "live":
-        edit(chat_id, message_id, live_stats(store.totals(), len(ALL_APIS), time.strftime("%H:%M:%S")),
+        edit(chat_id, message_id, live_stats(store.totals(), time.strftime("%H:%M:%S")),
              kb([btn("تازه‌سازی", "live", "primary")], back()))
-    elif data == "global":
-        edit(chat_id, message_id,
-             live_stats(store.totals(), len(ALL_APIS), time.strftime("%Y-%m-%d %H:%M:%S")), kb(back()))
     elif data == "me":
         edit(chat_id, message_id, my_stats(store.get_user(uid) or {}, store.user_attacks(uid)), kb(back()))
+    elif data == "plan":
+        edit(chat_id, message_id, plan_text(uid), kb(back()))
     elif data == "help":
         edit(chat_id, message_id, help_text(), kb(back()))
     elif data == "support":
@@ -540,19 +636,19 @@ def dispatch(chat_id: int, message_id: int, uid: int, data: str) -> None:
              "<b>غیرفعال‌سازی شماره</b>\n\nشماره‌ای را که می‌خواهید ارسال پیامک روی آن متوقف شود بفرستید.",
              kb(back()))
     elif data.startswith("dur:"):
-        _, mode, target, seconds = data.split(":")
-        edit(chat_id, message_id, confirm(target, mode, int(seconds)), confirm_kb(target, mode, int(seconds)))
+        _, level, mode, target, seconds = data.split(":")
+        edit(chat_id, message_id, confirm(target, level, mode, int(seconds)),
+             confirm_kb(target, level, mode, int(seconds)))
     elif data.startswith("redo:"):
-        _, mode, target = data.split(":")
-        edit(chat_id, message_id, ask_duration(target), duration_kb(target, mode))
+        _, level, mode, target = data.split(":")
+        edit(chat_id, message_id, ask_duration(target), duration_kb(target, level, mode))
     elif data.startswith("go:"):
-        _, mode, target, seconds = data.split(":")
-        start_attack(chat_id, message_id, uid, target, mode, int(seconds))
+        _, level, mode, target, seconds = data.split(":")
+        start_attack(chat_id, message_id, uid, target, level, mode, int(seconds))
     elif data.startswith("stop:"):
         engine = ACTIVE.get(int(data.split(":", 1)[1]))
         if engine and not engine.stopped:
             engine.stop("درخواست کاربر")
-            edit(chat_id, message_id, "در حال توقف عملیات…", kb())
         else:
             edit(chat_id, message_id, "عملیات فعالی وجود ندارد.", kb(back()))
     elif data.startswith("a:"):
@@ -570,6 +666,12 @@ def admin_route(chat_id: int, message_id: int, uid: int, data: str) -> None:
     elif data == "a:dm":
         set_state(uid, step="dm_id")
         edit(chat_id, message_id, "شناسه عددی کاربر را بفرستید.", kb(cancel))
+    elif data == "a:grant":
+        set_state(uid, step="grant_id")
+        edit(chat_id, message_id, "شناسه عددی کاربر برای دادن اشتراک:", kb(cancel))
+    elif data == "a:revoke":
+        set_state(uid, step="revoke")
+        edit(chat_id, message_id, "شناسه عددی کاربر برای گرفتن اشتراک:", kb(cancel))
     elif data == "a:block":
         set_state(uid, step="block")
         edit(chat_id, message_id, "شناسه عددی برای مسدودسازی:", kb(cancel))
@@ -580,10 +682,9 @@ def admin_route(chat_id: int, message_id: int, uid: int, data: str) -> None:
         set_state(uid, step="find")
         edit(chat_id, message_id, "شناسه عددی یا نام کاربری:", kb(cancel))
     elif data == "a:stats":
-        edit(chat_id, message_id,
-             live_stats(store.totals(), len(ALL_APIS), time.strftime("%Y-%m-%d %H:%M:%S")), kb(panel_back))
+        edit(chat_id, message_id, live_stats(store.totals(), time.strftime("%Y-%m-%d %H:%M:%S")), kb(panel_back))
     elif data == "a:monitor":
-        edit(chat_id, message_id, live_stats(store.totals(), len(ALL_APIS), time.strftime("%H:%M:%S")),
+        edit(chat_id, message_id, live_stats(store.totals(), time.strftime("%H:%M:%S")),
              kb([btn("تازه‌سازی", "a:monitor", "primary")], panel_back))
     elif data == "a:health":
         edit(chat_id, message_id,
@@ -605,10 +706,10 @@ def admin_route(chat_id: int, message_id: int, uid: int, data: str) -> None:
             "سرویس کل": f"{len(ALL_APIS):,}",
             "سرویس پیامکی": f"{len(SMS_APIS):,}",
             "سرویس تماسی": f"{len(CALL_APIS):,}",
-            "نخ پیش‌فرض": DEFAULT_THREADS,
-            "سقف نخ": MAX_THREADS,
+            "سقف نخ": "بر اساس سطح",
             "سقف مدت": f"{MAX_DURATION} ثانیه",
             "فاصله بین حملات": f"{COOLDOWN} ثانیه",
+            "سهمیه رایگان": "۱ در روز",
             "مدیران": "، ".join(map(str, OWNER_IDS)),
             "کانال‌ها": "، ".join(FORCE_CHANNELS) or "—",
         }
@@ -627,8 +728,8 @@ def render_users(chat_id: int, message_id: int, page: int) -> None:
     chunk = users[page * per_page:(page + 1) * per_page]
     lines = [f"<b>فهرست کاربران</b> │ صفحه {page + 1}", SEP]
     for item in chunk:
-        lines.append(f"{DOT} <code>{item['id']}</code> │ {item['first_name'] or '—'} │ "
-                     f"{'مسدود' if item['is_blocked'] else 'فعال'}")
+        mark = "مسدود" if item["is_blocked"] else ("ویژه" if item.get("plan") == "premium" else "رایگان")
+        lines.append(f"{DOT} <code>{item['id']}</code> │ {item['first_name'] or '—'} │ {mark}")
     if not chunk:
         lines.append("خالی")
 
@@ -643,7 +744,7 @@ def render_users(chat_id: int, message_id: int, page: int) -> None:
 
 
 # ═════════════════════════ اجرای حمله ═════════════════════════
-def start_attack(chat_id: int, message_id: int, uid: int, target: str, mode: str, duration: int) -> None:
+def start_attack(chat_id: int, message_id: int, uid: int, target: str, level: str, mode: str, duration: int) -> None:
     if user_attacks(uid) >= max_attacks(uid):
         edit(chat_id, message_id, "به سقف عملیات همزمان رسیده‌اید. ابتدا یکی را متوقف کنید.", kb(back()))
         return
@@ -654,34 +755,51 @@ def start_attack(chat_id: int, message_id: int, uid: int, target: str, mode: str
              f"فاصله زمانی رعایت نشده است.\n<code>{remaining:.0f}</code> ثانیه دیگر تلاش کنید.", kb(back()))
         return
 
+    if not is_premium(uid):
+        if level != "weak":
+            edit(chat_id, message_id, "این سطح مخصوص کاربران ویژه است.", kb(back()))
+            return
+        if mode != "SMS":
+            edit(chat_id, message_id, "این نوع ارسال مخصوص کاربران ویژه است.", kb(back()))
+            return
+        if (store.quota_left(uid) or 0) <= 0:
+            edit(chat_id, message_id,
+                 "<b>سهمیه امروز تمام شد</b>\n\nسهمیه روزانه کاربران رایگان یک عملیات است. "
+                 "برای سهمیه نامحدود به پشتیبانی پیام دهید.", kb(back()))
+            return
+
     target = normalize_phone(target)
     if mode != "CALL" and store.is_blacklisted(target):
         edit(chat_id, message_id, blocked(target), kb(back()))
         return
 
     duration = max(MIN_DURATION, min(duration, MAX_DURATION))
-    engine = Engine(target, mode, uid=uid)
+    engine = Engine(target, mode, level, uid)
     ACTIVE[uid] = engine
     LAST_ATTACK[uid] = time.time()
+    store.consume_quota(uid)
     pop_state(uid)
 
     stop_kb = kb([btn(f"{CROSS} توقف عملیات", f"stop:{uid}", "danger")])
-    edit(chat_id, message_id, progress(engine.snapshot(0), duration), stop_kb)
+    edit(chat_id, message_id, f"<b>{TYPING[0]}</b>", stop_kb)
 
-    last_edit = [0.0]
+    def animator() -> None:
+        start = time.monotonic()
+        tick = 0
+        while not engine.finished.is_set():
+            elapsed = time.monotonic() - start
+            edit(chat_id, message_id, frame(engine, duration, elapsed, tick), stop_kb)
+            tick += 1
+            time.sleep(FRAME_INTERVAL)
 
-    def on_progress(snap: dict) -> None:
-        now = time.monotonic()
-        if now - last_edit[0] < EDIT_INTERVAL:
-            return
-        last_edit[0] = now
-        edit(chat_id, message_id, progress(snap, duration), stop_kb)
+    threading.Thread(target=animator, daemon=True).start()
 
     def runner() -> None:
-        result = engine.run(duration, on_progress=on_progress)
-        store.log_attack(uid, target, mode, duration,
+        result = engine.run(duration)
+        store.log_attack(uid, target, mode, level, duration,
                          result["sent"], result["failed"], result["limited"], result["calls"])
         ACTIVE.pop(uid, None)
+        time.sleep(FRAME_INTERVAL)
 
         if result.get("blocked"):
             edit(chat_id, message_id, blocked(target), kb(back()))
@@ -723,7 +841,8 @@ def on_text(message: types.Message) -> None:
             return
         state["target"] = normalize_phone(text)
         state["step"] = "duration"
-        send(chat_id, ask_duration(state["target"]), duration_kb(state["target"], state["mode"]))
+        send(chat_id, ask_duration(state["target"]),
+             duration_kb(state["target"], state["level"], state["mode"]))
         return
 
     if step == "duration":
@@ -734,8 +853,8 @@ def on_text(message: types.Message) -> None:
         if not MIN_DURATION <= seconds <= MAX_DURATION:
             send(chat_id, f"مقدار باید بین {MIN_DURATION} و {MAX_DURATION} باشد.")
             return
-        send(chat_id, confirm(state["target"], state["mode"], seconds),
-             confirm_kb(state["target"], state["mode"], seconds))
+        send(chat_id, confirm(state["target"], state["level"], state["mode"], seconds),
+             confirm_kb(state["target"], state["level"], state["mode"], seconds))
         return
 
     if step == "bl_user":
@@ -779,6 +898,37 @@ def admin_text(chat_id: int, uid: int, step: str, text: str, state: dict) -> Non
         send(chat_id, "ارسال شد." if ok else "ارسال ناموفق بود.")
         return
 
+    if step == "grant_id":
+        if not text.isdigit():
+            send(chat_id, "شناسه معتبر نیست.")
+            return
+        state["to"] = int(text)
+        state["step"] = "grant_days"
+        send(chat_id, "مدت اشتراک به روز. برای همیشگی عدد ۰ را بفرستید.")
+        return
+
+    if step == "grant_days":
+        if not text.isdigit():
+            send(chat_id, "عدد روز را بفرستید.")
+            return
+        target = int(state["to"])
+        days = int(text)
+        store.set_plan(target, days)
+        pop_state(uid)
+        send(chat_id, f"کاربر <code>{target}</code> اشتراک ویژه گرفت "
+                      f"({'همیشگی' if days == 0 else f'{days} روز'}).")
+        return
+
+    if step == "revoke":
+        if not text.isdigit():
+            send(chat_id, "شناسه معتبر نیست.")
+            return
+        target = int(text)
+        store.revoke_plan(target)
+        pop_state(uid)
+        send(chat_id, f"اشتراک کاربر <code>{target}</code> برداشته شد.")
+        return
+
     if step in ("block", "unblock"):
         if not text.isdigit():
             send(chat_id, "شناسه معتبر نیست.")
@@ -800,6 +950,7 @@ def admin_text(chat_id: int, uid: int, step: str, text: str, state: dict) -> Non
         for item in found[:5]:
             send(chat_id, f"<code>{item['id']}</code>\nنام: {item['first_name'] or '—'}\n"
                           f"نام کاربری: @{item['username'] or '—'}\n"
+                          f"وضعیت: {item.get('plan') or 'free'}\n"
                           f"حملات: {item['total_attacks']}\nارسال: {item['total_sent']:,}")
         return
 
@@ -854,7 +1005,7 @@ def bootstrap() -> None:
     try:
         bot.set_my_commands([
             types.BotCommand("start", "منوی اصلی"),
-            types.BotCommand("cancel", "توقف عملیات فعال"),
+            types.BotCommand("cancel", "توقف عملیات"),
             types.BotCommand("stats", "آمار کلی"),
             types.BotCommand("id", "نمایش شناسه من"),
         ])
