@@ -63,7 +63,7 @@ EDIT_INTERVAL = 1.3
 # ═════════════════════════════ UI ═════════════════════════════
 SEP = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄"
 ARROW = "➜"
-BACK = "◀"
+BACK = "«"
 CHECK = "✓"
 CROSS = "✕"
 DOT = "•"
@@ -106,10 +106,11 @@ def welcome(name: str, uid: int) -> str:
         f"<b>{BRAND}</b>\n{SEP}\n"
         "موتور ارسال انبوه پیامک و تماس برای شماره‌های ایران.\n\n"
         f"{DOT} کاربر: {name}\n{DOT} شناسه: <code>{uid}</code>\n"
-        f"{DOT} سرویس فعال: <code>{len(SMS_APIS):,}</code>\n"
-        f"{DOT} حالت‌ها: پیامک {DOT} تماس {DOT} هسته‌ای\n{SEP}\n"
-        "زمان‌بندی تطبیقی بر پایه عملکرد هر سرویس.\n"
-        f"برای شروع، «شروع حمله» را بزنید {ARROW}"
+        f"{DOT} سرویس پیامکی فعال: <code>{len(SMS_APIS):,}</code>\n"
+        f"{DOT} سرویس تماسی فعال: <code>{len(CALL_APIS):,}</code>\n"
+        f"{SEP}\n"
+        "ارزیابی هر پاسخ در سه حالت موفق، محدودشده و ناموفق انجام می‌شود.\n"
+        f"برای آغاز، «شروع حمله» را بزنید {ARROW}"
     )
 
 
@@ -130,8 +131,8 @@ def force_join_kb(missing: list[str]) -> dict:
 
 def main_menu(is_owner: bool) -> dict:
     rows = [
-        [btn(f"{ARROW} شروع حمله", "attack", "danger"), btn("آمار زنده", "live", "primary")],
-        [btn("کارنامه من", "me", "success"), btn("آمار کلی", "global", "primary")],
+        [btn(f"{ARROW} شروع حمله", "attack", "danger")],
+        [btn("آمار زنده", "live", "primary"), btn("کارنامه من", "me", "success")],
         [btn("غیرفعال‌سازی شماره", "blacklist_user", "danger")],
         [btn("راهنما", "help", "primary"), btn("پشتیبانی", "support", "primary")],
     ]
@@ -196,8 +197,10 @@ def progress(data: dict, duration: int) -> str:
         f"{DOT} زمان: <b>{data['elapsed']:.0f}</b> / <b>{duration}</b> ثانیه\n"
         f"{bar(data['elapsed'], duration)}\n{SEP}\n"
         f"{CHECK} موفق: <code>{data['sent']:,}</code>\n"
+        f"محدودشده: <code>{data['limited']:,}</code>\n"
         f"{CROSS} ناموفق: <code>{data['failed']:,}</code>\n"
-        f"تماس: <code>{data['calls']:,}</code>\n"
+        f"کل تلاش: <code>{data['attempts']:,}</code>\n"
+        f"دقت: <code>{data['accuracy']:.0f}%</code>\n"
         f"سرعت: <code>{data['rps']:.1f}</code> بر ثانیه"
     )
 
@@ -208,8 +211,10 @@ def report(data: dict, duration: int, reason: str) -> str:
         f"{DOT} هدف: <code>{data['target']}</code>\n{DOT} حالت: <b>{data['mode']}</b>\n"
         f"{DOT} مدت: <b>{duration}</b> ثانیه\n{SEP}\n"
         f"{CHECK} موفق: <code>{data['sent']:,}</code>\n"
+        f"محدودشده: <code>{data['limited']:,}</code>\n"
         f"{CROSS} ناموفق: <code>{data['failed']:,}</code>\n"
-        f"تماس: <code>{data['calls']:,}</code>\n"
+        f"کل تلاش: <code>{data['attempts']:,}</code>\n"
+        f"دقت: <code>{data['accuracy']:.0f}%</code>\n"
         f"میانگین: <code>{data['rps']:.1f}</code> بر ثانیه"
     )
 
@@ -232,7 +237,10 @@ def my_stats(user: dict, history: list[dict]) -> str:
     ]
     if history:
         for item in history:
-            lines.append(f"{DOT} <code>{item['target']}</code> │ {item['mode']} │ {item['sent']:,} موفق")
+            lines.append(
+                f"{DOT} <code>{item['target']}</code> │ {item['mode']} │ "
+                f"{item.get('sent', 0):,} موفق / {item.get('failed', 0):,} ناموفق"
+            )
     else:
         lines.append("هنوز عملیاتی ثبت نشده است.")
     return "\n".join(lines)
@@ -243,7 +251,8 @@ def live_stats(totals: dict, api_count: int, stamp: str) -> str:
         f"<b>آمار زنده</b>\n{SEP}\n"
         f"{DOT} کاربران: <code>{totals['users']:,}</code>\n"
         f"{DOT} حملات: <code>{totals['attacks']:,}</code>\n"
-        f"{DOT} پیامک: <code>{totals['sent']:,}</code>\n"
+        f"{DOT} پیامک موفق: <code>{totals['sent']:,}</code>\n"
+        f"{DOT} ناموفق: <code>{totals['failed']:,}</code>\n"
         f"{DOT} تماس: <code>{totals['calls']:,}</code>\n"
         f"{DOT} فهرست غیرفعال: <code>{totals['blacklist']:,}</code>\n"
         f"{DOT} سرویس‌ها: <code>{api_count:,}</code>\n{SEP}\n"
@@ -262,6 +271,9 @@ def help_text() -> str:
         "از آن پس هیچ ارسال پیامکی روی آن انجام نمی‌شود.\n\n"
         f"<b>حالت‌ها</b>\n{DOT} پیامک: فقط سرویس‌های پیامکی\n"
         f"{DOT} تماس: فقط سرویس‌های تماسی\n{DOT} هسته‌ای: هر دو دسته هم‌زمان\n\n"
+        f"<b>سه حالت نتیجه</b>\n{DOT} موفق: پاسخ پذیرفته‌شده\n"
+        f"{DOT} محدودشده: سرویس نرخ ارسال را محدود کرده\n"
+        f"{DOT} ناموفق: رد شده یا خطای شبکه\n\n"
         f"<b>دستورها</b>\n{DOT} /start — منوی اصلی\n{DOT} /cancel — توقف عملیات فعال\n"
         f"{DOT} /stats — آمار کلی\n\nکانال‌ها: {channels}"
     )
@@ -411,6 +423,12 @@ def max_attacks(uid: int) -> int:
     return MAX_ATTACKS_PER_OWNER if is_owner(uid) else MAX_ATTACKS_PER_USER
 
 
+def home_screen(chat_id: int, message_id: int, uid: int) -> None:
+    pop_state(uid)
+    user = store.get_user(uid) or {}
+    edit(chat_id, message_id, welcome(user.get("first_name") or "کاربر", uid), main_menu(is_owner(uid)))
+
+
 # ═════════════════════════ دستورها ═════════════════════════
 @bot.message_handler(commands=["start"])
 def cmd_start(message: types.Message) -> None:
@@ -484,8 +502,12 @@ def on_callback(callback: types.CallbackQuery) -> None:
 
 def dispatch(chat_id: int, message_id: int, uid: int, data: str) -> None:
     if data == "home":
-        pop_state(uid)
-        edit(chat_id, message_id, "<b>منوی اصلی</b>", main_menu(is_owner(uid)))
+        home_screen(chat_id, message_id, uid)
+    elif data == "admin":
+        if not is_owner(uid):
+            edit(chat_id, message_id, "دسترسی ندارید.", kb(back()))
+            return
+        edit(chat_id, message_id, "<b>پنل مدیریت</b>", admin_menu())
     elif data == "check_join":
         JOIN_CACHE.pop(uid, None)
         missing = missing_channels(uid)
@@ -539,12 +561,10 @@ def dispatch(chat_id: int, message_id: int, uid: int, data: str) -> None:
 
 
 def admin_route(chat_id: int, message_id: int, uid: int, data: str) -> None:
-    panel_back = back("a:home", f"{BACK} بازگشت به پنل")
-    cancel = back("a:home", f"{CROSS} انصراف")
+    panel_back = back("admin", f"{BACK} بازگشت به پنل")
+    cancel = back("admin", f"{CROSS} انصراف")
 
-    if data == "a:home":
-        edit(chat_id, message_id, "<b>پنل مدیریت</b>", admin_menu())
-    elif data == "a:broadcast":
+    if data == "a:broadcast":
         set_state(uid, step="broadcast")
         edit(chat_id, message_id, "متن پیام همگانی را بفرستید.", kb(cancel))
     elif data == "a:dm":
@@ -618,7 +638,7 @@ def render_users(chat_id: int, message_id: int, page: int) -> None:
     if (page + 1) * per_page < len(users):
         nav.append(btn("بعدی", f"a:users:{page + 1}", "primary"))
     rows = [nav] if nav else []
-    rows.append(back("a:home", f"{BACK} بازگشت به پنل"))
+    rows.append(back("admin", f"{BACK} بازگشت به پنل"))
     edit(chat_id, message_id, "\n".join(lines), kb(*rows))
 
 
@@ -659,7 +679,8 @@ def start_attack(chat_id: int, message_id: int, uid: int, target: str, mode: str
 
     def runner() -> None:
         result = engine.run(duration, on_progress=on_progress)
-        store.log_attack(uid, target, mode, duration, result["sent"], result["failed"], result["calls"])
+        store.log_attack(uid, target, mode, duration,
+                         result["sent"], result["failed"], result["limited"], result["calls"])
         ACTIVE.pop(uid, None)
 
         if result.get("blocked"):
@@ -825,20 +846,35 @@ def start_health_server() -> None:
     log.info("health server on :%s", port)
 
 
+def bootstrap() -> None:
+    try:
+        bot.delete_webhook(drop_pending_updates=True)
+    except Exception:
+        log.exception("delete_webhook failed")
+    try:
+        bot.set_my_commands([
+            types.BotCommand("start", "منوی اصلی"),
+            types.BotCommand("cancel", "توقف عملیات فعال"),
+            types.BotCommand("stats", "آمار کلی"),
+            types.BotCommand("id", "نمایش شناسه من"),
+        ])
+    except Exception:
+        log.exception("set_my_commands failed")
+
+
 def main() -> None:
     log.info("%s starting │ owners=%s │ channels=%s │ endpoints=%s",
              BRAND, OWNER_IDS, FORCE_CHANNELS, len(ALL_APIS))
     threading.Thread(target=purge_loop, daemon=True).start()
     start_health_server()
-    bot.delete_webhook(drop_pending_updates=True)
-    bot.set_my_commands([
-        types.BotCommand("start", "منوی اصلی"),
-        types.BotCommand("cancel", "توقف عملیات فعال"),
-        types.BotCommand("stats", "آمار کلی"),
-        types.BotCommand("id", "نمایش شناسه من"),
-    ])
-    bot.infinity_polling(timeout=30, long_polling_timeout=25,
-                         allowed_updates=["message", "callback_query"])
+    bootstrap()
+    while True:
+        try:
+            bot.infinity_polling(timeout=30, long_polling_timeout=25,
+                                 allowed_updates=["message", "callback_query"])
+        except Exception:
+            log.exception("polling crashed, retrying in 5s")
+            time.sleep(5)
 
 
 if __name__ == "__main__":
